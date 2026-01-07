@@ -3,6 +3,7 @@ package filter
 import (
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -178,6 +179,35 @@ func TestBetween(t *testing.T) {
 	// Age between 18 and 25: alice(20), alina(22)
 	users, _ := run(t, db, Filter{Field: "age", Operator: Between, Value: "18,25"})
 	assert.Equal(t, []string{"alice", "alina"}, namesOf(users))
+}
+
+type dateUser struct {
+	ID        int       `gorm:"column:id;primaryKey;autoIncrement"`
+	CreatedAt time.Time `gorm:"column:created_at"`
+}
+
+func TestEquals_DateOnly(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err, "open sqlite")
+	require.NoError(t, db.AutoMigrate(&dateUser{}), "migrate")
+
+	rowA := dateUser{CreatedAt: time.Date(2026, 1, 7, 10, 15, 0, 0, time.UTC)}
+	rowB := dateUser{CreatedAt: time.Date(2026, 1, 8, 1, 0, 0, 0, time.UTC)}
+	require.NoError(t, db.Create(&[]dateUser{rowA, rowB}).Error, "seed")
+
+	v := NewValidator([]string{"created_at"}, nil)
+	a := NewApplier(v)
+	res, err := a.Apply(db.Model(&dateUser{}), []Filter{
+		{Field: "created_at", Operator: Equals, Value: "2026-01-07"},
+	}, "", nil)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+
+	var got []dateUser
+	require.True(t, res.OK(), "unexpected errors: %+v", res.Errors)
+	require.NoError(t, res.Query.Find(&got).Error)
+	require.Len(t, got, 1)
+	assert.True(t, got[0].CreatedAt.Equal(rowA.CreatedAt))
 }
 
 func TestNotBetween(t *testing.T) {

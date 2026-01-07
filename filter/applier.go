@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -121,10 +122,18 @@ func (a *Applier) applyFilter(q *gorm.DB, filter Filter) (*gorm.DB, *FilterError
 
 	switch filter.Operator {
 	case Equals:
-		q = q.Where(fmt.Sprintf("%s = ?", field), value)
+		if start, end, ok := dateOnlyRange(value); ok {
+			q = q.Where(fmt.Sprintf("%s >= ? AND %s < ?", field, field), start, end)
+		} else {
+			q = q.Where(fmt.Sprintf("%s = ?", field), value)
+		}
 
 	case NotEquals:
-		q = q.Where(fmt.Sprintf("%s <> ?", field), value)
+		if start, end, ok := dateOnlyRange(value); ok {
+			q = q.Where(fmt.Sprintf("(%s < ? OR %s >= ?)", field, field), start, end)
+		} else {
+			q = q.Where(fmt.Sprintf("%s <> ?", field), value)
+		}
 
 	case Contains:
 		q = a.applyCaseInsensitiveLike(q, field, "%"+fmt.Sprintf("%v", value)+"%", false)
@@ -201,6 +210,18 @@ func parseCommaSeparatedValues(value string) []string {
 		result[i] = strings.TrimSpace(part)
 	}
 	return result
+}
+
+func dateOnlyRange(value any) (time.Time, time.Time, bool) {
+	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
+	if raw == "" {
+		return time.Time{}, time.Time{}, false
+	}
+	start, err := time.Parse("2006-01-02", raw)
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	return start, start.AddDate(0, 0, 1), true
 }
 
 // DatabaseDriver represents supported database drivers
